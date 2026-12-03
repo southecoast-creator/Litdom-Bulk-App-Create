@@ -238,8 +238,25 @@ export interface DocxBlock {
   afterBlank?: boolean;
 }
 
+/** What started a page of the Word document (used to show where every page boundary came from). */
+export type DocxPageStart =
+  | 'document start'
+  | 'page break'
+  | 'page break before'
+  | 'section break'
+  | 'rendered page break';
+
+export interface DocxPagination {
+  /** Page count the Word file itself reports (docProps/app.xml), or null when the file doesn't say. */
+  declaredPageCount: number | null;
+  /** How many page boundaries of each kind were found in the document. */
+  boundaries: { pageBreak: number; pageBreakBefore: number; sectionBreak: number; renderedBreak: number };
+}
+
 export interface DocxPageScan {
   pageNumber: number;
+  /** What started this page: the document start or one of the page-boundary kinds. */
+  startedBy?: DocxPageStart;
   blocks: DocxBlock[];
   occurrences: Record<string, string[]>; // style -> array of consecutive grouped text blocks
 }
@@ -253,6 +270,8 @@ export interface DocxScanResult {
   spreadsheetData: Record<string, string>[];
   /** 1-based numbers of pages that have no text (kept as empty rows so row N = page N). */
   blankPages?: number[];
+  /** Where the page boundaries came from, and what page count the file itself declares. */
+  pagination?: DocxPagination;
 }
 
 export type DocxWorkflowStage =
