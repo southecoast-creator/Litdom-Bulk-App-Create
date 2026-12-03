@@ -22,6 +22,7 @@ import {
 import {
   parseDocxFile,
   downloadDocxSpreadsheet,
+  checkPagination,
 } from '../utils/docxParser';
 import { DocxScanResult, Project, TextBoxTemplate, DesignPage, TextRun } from '../types';
 import { storeImageFile, isImageFile, saveProject, createDefaultTemplate } from '../utils/db';
@@ -48,6 +49,8 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
 
   const [scanResult, setScanResult] = useState<DocxScanResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // The person has seen the page-count error and chose to import anyway
+  const [acceptMismatch, setAcceptMismatch] = useState(false);
   const [uploadedTemplates, setUploadedTemplates] = useState<{
     imageId: string;
     width: number;
@@ -152,7 +155,26 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
         return r;
       });
 
-      setRevisedSpreadsheet({ headers, rows: trimTrailingBlankRows(cleanRows) });
+      // Row N must stay page N. Trailing blank rows are only dropped when they are NOT needed for a
+      // source page (an intentionally blank last page is still a page), and a sheet app that cut
+      // off blank rows at the end gets them back when the document says those pages are blank.
+      const sourcePages = scanResult?.pages.length ?? 0;
+      let rows = cleanRows.slice();
+      while (
+        rows.length > sourcePages &&
+        Object.values(rows[rows.length - 1]).every((v) => String(v).trim() === '')
+      ) {
+        rows.pop();
+      }
+      if (scanResult) {
+        while (rows.length < sourcePages && scanResult.pages[rows.length]?.blocks.length === 0) {
+          const blank: Record<string, string> = {};
+          headers.forEach((h) => (blank[h] = ''));
+          rows.push(blank);
+        }
+      }
+      setAcceptMismatch(false);
+      setRevisedSpreadsheet({ headers, rows });
       setStage('ready_to_approve');
     } catch (err: any) {
       console.error('Failed to read revised spreadsheet:', err);
@@ -162,6 +184,13 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
 
   const handleApproveAndPopulate = async () => {
     if (!scanResult) return;
+
+    // SOURCE PAGES vs OUTPUT RECORDS: never complete a mismatching import silently
+    const pre = checkPagination(scanResult, (revisedSpreadsheet ? revisedSpreadsheet.rows : scanResult.spreadsheetData).length);
+    if (!pre.ok && !acceptMismatch) {
+      setErrorMsg('Page count does not match - see the red box above. Nothing was imported.');
+      return;
+    }
 
     // Use revised spreadsheet if provided, otherwise default to initial extracted spreadsheet
     const finalHeaders = revisedSpreadsheet ? revisedSpreadsheet.headers : scanResult.generatedColumns;
@@ -407,6 +436,69 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
                 page break), delete them in Word / Docs and upload the document again.
               </div>
             )}
+
+            {(() => {
+              const rowCount = revisedSpreadsheet ? revisedSpreadsheet.rows.length : scanResult.spreadsheetData.length;
+              const chk = checkPagination(scanResult, rowCount);
+              const startLabel: Record<string, string> = {
+                'document start': 'start of document',
+                'page break': 'page break',
+                'page break before': '"page break before" setting',
+                'section break': 'section break',
+                'rendered page break': 'page ended on its own (saved by Word)',
+              };
+              return (
+                <div className="space-y-2">
+                  <div
+                    className={`p-3 rounded-2xl text-xs border ${
+                      chk.ok
+                        ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
+                        : 'bg-red-950/40 border-red-500/50 text-red-200'
+                    }`}
+                  >
+                    <div className="font-bold mb-1">{chk.ok ? 'Page check passed' : 'Page count problem - import blocked'}</div>
+                    <div>Source document: {chk.sourcePages} page(s)</div>
+                    <div>Expected spreadsheet records: {chk.expectedRecords}</div>
+                    <div>Actual spreadsheet records: {chk.actualRecords}</div>
+                    <div>Missing records: {chk.missingRecords}</div>
+                    {chk.problems.map((pr, k) => (
+                      <div key={k} className="mt-1.5">{pr}</div>
+                    ))}
+                    {!chk.ok && (
+                      <label className="mt-2 flex items-center gap-2 font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={acceptMismatch}
+                          onChange={(e) => setAcceptMismatch(e.target.checked)}
+                        />
+                        I understand - import anyway
+                      </label>
+                    )}
+                  </div>
+                  <details className="p-3 bg-[#17171C] border border-[#262632] rounded-2xl text-[11px] text-[#FFF8E7]/80">
+                    <summary className="cursor-pointer font-semibold text-xs text-[#FFF8E7]">
+                      Inspect: which Word page is each row? ({scanResult.pages.length})
+                    </summary>
+                    <div className="mt-2 space-y-1 max-h-56 overflow-y-auto">
+                      {scanResult.pages.map((pg, idx) => {
+                        const first = pg.blocks[0]?.text?.replace(/\s+/g, ' ').slice(0, 42);
+                        return (
+                          <div key={pg.pageNumber} className="flex gap-2">
+                            <span className="text-[#D4AF37] font-semibold shrink-0">
+                              Row {idx + 1} = Page {pg.pageNumber}
+                            </span>
+                            <span className="text-[#FFF8E7]/50 shrink-0">
+                              ({startLabel[pg.startedBy || 'page break']})
+                            </span>
+                            <span className="truncate">{first ? `“${first}”` : 'blank page'}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
+                </div>
+              );
+            })()}
 
             {/* Initial Spreadsheet Download */}
             <div className="p-4 bg-[#17171C] border border-[#262632] rounded-2xl flex items-center justify-between gap-3">

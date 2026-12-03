@@ -12,6 +12,7 @@ import {
   DOCX_STANDARD_STYLES,
   DocxBlock,
   DocxPageScan,
+  DocxPageStart,
   DocxScanResult,
   DocxStyleCategory,
 } from '../types';
@@ -102,6 +103,8 @@ interface Spacing {
   before?: number;
   after?: number;
   contextual?: boolean;
+  /** Word's "Page break before" paragraph setting (directly on the paragraph or inherited from its style) */
+  pageBreakBefore?: boolean;
 }
 interface StyleSpacingInfo {
   defaults: Spacing;
@@ -130,6 +133,11 @@ function readSpacing(pPr: Element | undefined | null): Spacing {
   if (ctx) {
     const v = (ctx.getAttribute('w:val') || '').toLowerCase();
     out.contextual = !(v === '0' || v === 'false');
+  }
+  const pbb = pPr.getElementsByTagName('w:pageBreakBefore')[0];
+  if (pbb) {
+    const v = (pbb.getAttribute('w:val') || '').toLowerCase();
+    out.pageBreakBefore = !(v === '0' || v === 'false');
   }
   return out;
 }
@@ -165,6 +173,7 @@ function resolveSpacing(pPr: Element | undefined | null, styleId: string, info: 
   let before = direct.before;
   let after = direct.after;
   let contextual = direct.contextual;
+  let pageBreakBefore = direct.pageBreakBefore;
   let id: string | undefined = styleId;
   const seen = new Set<string>();
   while (id && !seen.has(id) && info.styles[id]) {
@@ -173,11 +182,17 @@ function resolveSpacing(pPr: Element | undefined | null, styleId: string, info: 
     if (before === undefined) before = st.sp.before;
     if (after === undefined) after = st.sp.after;
     if (contextual === undefined) contextual = st.sp.contextual;
+    if (pageBreakBefore === undefined) pageBreakBefore = st.sp.pageBreakBefore;
     id = st.basedOn;
   }
   if (before === undefined) before = info.defaults.before;
   if (after === undefined) after = info.defaults.after;
-  return { before: before ?? 0, after: after ?? 0, contextual: contextual ?? false };
+  return {
+    before: before ?? 0,
+    after: after ?? 0,
+    contextual: contextual ?? false,
+    pageBreakBefore: pageBreakBefore ?? false,
+  };
 }
 
 /**
@@ -244,6 +259,15 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     ? parseNumberingXml(await numberingEntry.async('string'))
     : {};
 
+  // The page count Word itself saved in the file (docProps/app.xml). Not every app writes it
+  // (Google Docs exports usually don't), so it is only used as a cross-check when it is there.
+  let declaredPageCount: number | null = null;
+  const appXmlEntry = loadedZip.file('docProps/app.xml');
+  if (appXmlEntry) {
+    const m = (await appXmlEntry.async('string')).match(/<Pages>\s*(\d+)\s*<\/Pages>/);
+    if (m && Number(m[1]) > 0) declaredPageCount = Number(m[1]);
+  }
+
   const documentXml = await documentXmlEntry.async('string');
   const parser = new DOMParser();
   const doc = parser.parseFromString(documentXml, 'application/xml');
@@ -251,6 +275,13 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
   const paragraphs = doc.getElementsByTagName('w:p');
 
   const rawPages: DocxBlock[][] = [[]];
+  // What started each page (index = page - 1) - shown to the user so every row can be traced back
+  const pageStarts: DocxPageStart[] = ['document start'];
+  const boundaries = { pageBreak: 0, pageBreakBefore: 0, sectionBreak: 0, renderedBreak: 0 };
+  // True once something (text, picture, table cell or even an empty paragraph) sits on the current
+  // page. A "page break before" or Word's saved "rendered page break" marker at the very top of a
+  // page that was already started by another boundary is NOT a second page.
+  let pageHasStuff = false;
   let currentPageIndex = 0;
 
   // Every explicit page break starts a new page, even when the current page has no text.
@@ -262,7 +293,13 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
   let prevAfter = 0;
   let prevStyleId = '';
   let prevContextual = false;
-  const startNewPage = () => {
+  const startNewPage = (reason: DocxPageStart) => {
+    pageHasStuff = false;
+    pageStarts[currentPageIndex + 1] = reason;
+    if (reason === 'page break') boundaries.pageBreak++;
+    else if (reason === 'page break before') boundaries.pageBreakBefore++;
+    else if (reason === 'section break') boundaries.sectionBreak++;
+    else if (reason === 'rendered page break') boundaries.renderedBreak++;
     sawBlank = false;
     prevAfter = 0;
     prevStyleId = '';
@@ -281,6 +318,12 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     const styleName = styleMap[styleId] || styleId;
     let category = normalizeStyleName(styleId, styleName);
     const spacing = resolveSpacing(pPr, styleId, styleSpacing);
+
+    // "Page break before" (paragraph setting or style setting): this paragraph starts a new page,
+    // unless it is already at the top of one.
+    if (spacing.pageBreakBefore && pageHasStuff) {
+      startNewPage('page break before');
+    }
 
     // Real Word bullet / numbered lists (w:numPr) -> List Bullet / List Number
     const numPr = pPr?.getElementsByTagName('w:numPr')[0];
@@ -369,10 +412,16 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
         const child = run.childNodes[c] as Element;
         const nodeName = child.nodeName;
         if (nodeName === 'w:t') {
+          if ((child.textContent || '').trim()) pageHasStuff = true;
           segs.push({ text: child.textContent || '', b: rb, i: ri, u: ru });
         } else if (nodeName === 'w:br' && child.getAttribute('w:type') === 'page') {
           flush();
-          startNewPage();
+          startNewPage('page break');
+        } else if (nodeName === 'w:lastRenderedPageBreak' && pageHasStuff) {
+          // Word saves this marker where a page ended on its own (text ran past the bottom). It is
+          // a real page boundary of the document as Word laid it out, not an estimate.
+          flush();
+          startNewPage('rendered page break');
         }
       }
     }
@@ -389,14 +438,25 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
       sawBlank = true;
     }
 
+    // Something now sits on the current page (a paragraph that only carried a page break does not:
+    // after the break the new page is still empty)
+    let carriedPageBreak = false;
+    const brs = p.getElementsByTagName('w:br');
+    for (let b = 0; b < brs.length; b++) if (brs[b].getAttribute('w:type') === 'page') carriedPageBreak = true;
+    if (!carriedPageBreak || p.getElementsByTagName('w:drawing').length > 0 || p.getElementsByTagName('w:pict').length > 0) {
+      pageHasStuff = true;
+    }
+
     prevAfter = spacing.after;
     prevStyleId = styleId;
     prevContextual = spacing.contextual;
 
-    // Check for section break at paragraph end
+    // Section break at paragraph end. Only "next page" style breaks (the default, plus odd/even page)
+    // start a new page; a "continuous" section break stays on the same page.
     const sectPr = pPr?.getElementsByTagName('w:sectPr')[0];
-    if (sectPr && i < paragraphs.length - 1 && rawPages[currentPageIndex].length > 0) {
-      startNewPage();
+    if (sectPr && i < paragraphs.length - 1) {
+      const sectType = (sectPr.getElementsByTagName('w:type')[0]?.getAttribute('w:val') || 'nextPage').toLowerCase();
+      if (sectType !== 'continuous') startNewPage('section break');
     }
   }
 
@@ -459,6 +519,7 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     pageSequences.push(sequence);
     pageScans.push({
       pageNumber: idx + 1,
+      startedBy: pageStarts[idx] || 'page break',
       blocks: pageBlocks,
       occurrences,
     });
@@ -501,6 +562,52 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     generatedColumns,
     spreadsheetData,
     blankPages,
+    pagination: { declaredPageCount, boundaries },
+  };
+}
+
+export interface PaginationCheck {
+  ok: boolean;
+  sourcePages: number;
+  expectedRecords: number;
+  actualRecords: number;
+  missingRecords: number;
+  /** Page count the Word file declares, when the file says (null otherwise) */
+  declaredPageCount: number | null;
+  /** Plain-language problems; empty when ok */
+  problems: string[];
+}
+
+/**
+ * SOURCE PAGES vs OUTPUT RECORDS. Used before an import completes: if the numbers differ the import
+ * must not finish silently.
+ */
+export function checkPagination(scan: DocxScanResult, recordCount: number): PaginationCheck {
+  const sourcePages = scan.pages.length;
+  const declared = scan.pagination?.declaredPageCount ?? null;
+  const problems: string[] = [];
+  if (recordCount !== sourcePages) {
+    problems.push(
+      `The document has ${sourcePages} page(s) but the sheet has ${recordCount} record(s)` +
+        (recordCount < sourcePages ? ` - ${sourcePages - recordCount} page(s) would be missing.` : ` - ${recordCount - sourcePages} extra row(s).`)
+    );
+  }
+  // Only a file that claims MORE pages than were found is a problem. (Some tools leave a stale,
+  // too-small page count in the file, so a smaller number proves nothing.)
+  if (declared !== null && declared > sourcePages) {
+    problems.push(
+      `Word says this file has ${declared} page(s), but only ${sourcePages} page boundary/boundaries were found in it. ` +
+        'Some pages may not end with a real page break (text that just runs onto the next page). Put a page break at the end of each page and upload again.'
+    );
+  }
+  return {
+    ok: problems.length === 0,
+    sourcePages,
+    expectedRecords: sourcePages,
+    actualRecords: recordCount,
+    missingRecords: Math.max(0, sourcePages - recordCount),
+    declaredPageCount: declared,
+    problems,
   };
 }
 
