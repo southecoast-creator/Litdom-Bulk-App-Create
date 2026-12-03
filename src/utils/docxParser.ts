@@ -8,6 +8,7 @@
 import JSZip from 'jszip';
 import { ColumnKey, orderColumnKeys } from './columnOrder';
 import * as XLSX from 'xlsx';
+import { alignPdfPages } from './pageAlign';
 import {
   DOCX_STANDARD_STYLES,
   DocxBlock,
@@ -236,7 +237,16 @@ const PLAIN_PARAGRAPH_CATEGORIES = new Set(['List Paragraph', 'Normal Text', 'Bo
  * Main DOCX File Parser:
  * Deterministic OpenXML structure inspection extracting paragraph styles and pages.
  */
-export async function parseDocxFile(file: File | Blob, filename: string = 'document.docx'): Promise<DocxScanResult> {
+export interface ParseDocxOptions {
+  /** Text lines of every page of a PDF made from the same document. Decides where pages start. */
+  pdfPageLines?: string[][];
+}
+
+export async function parseDocxFile(
+  file: File | Blob,
+  filename: string = 'document.docx',
+  options: ParseDocxOptions = {}
+): Promise<DocxScanResult> {
   const zip = new JSZip();
   const loadedZip = await zip.loadAsync(file);
 
@@ -274,14 +284,46 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
 
   const paragraphs = doc.getElementsByTagName('w:p');
 
+  // With a PDF of the same document: line its pages up with the Word paragraphs by text. The
+  // paragraphs a PDF page starts with become page starts (where the text ran over by itself).
+  let forcedStarts = new Set<number>();
+  // Pages that start part-way into a paragraph: paragraph index -> character positions in its text
+  const forcedMid = new Map<number, number[]>();
+  let pdfInfo: { pageCount: number; blankPages: number[]; problems: string[] } | null = null;
+  if (options.pdfPageLines) {
+    const texts: string[] = [];
+    for (let i = 0; i < paragraphs.length; i++) {
+      const ts = paragraphs[i].getElementsByTagName('w:t');
+      let t = '';
+      for (let k = 0; k < ts.length; k++) t += ts[k].textContent || '';
+      texts.push(t);
+    }
+    const aligned = alignPdfPages(texts, options.pdfPageLines);
+    aligned.starts.forEach((s, k) => {
+      if (s === null || k === 0) return;
+      if (!aligned.mid[k]) forcedStarts.add(s);
+      else if (aligned.offsets[k] !== null && aligned.offsets[k]! > 0) {
+        forcedMid.set(s, [...(forcedMid.get(s) || []), aligned.offsets[k]!].sort((a, b) => a - b));
+      }
+    });
+    pdfInfo = { pageCount: options.pdfPageLines.length, blankPages: aligned.blankPages, problems: aligned.problems };
+  }
+
   const rawPages: DocxBlock[][] = [[]];
   // What started each page (index = page - 1) - shown to the user so every row can be traced back
   const pageStarts: DocxPageStart[] = ['document start'];
-  const boundaries = { pageBreak: 0, pageBreakBefore: 0, sectionBreak: 0, renderedBreak: 0 };
+  const boundaries = { pageBreak: 0, pageBreakBefore: 0, sectionBreak: 0, renderedBreak: 0, pdfStart: 0 };
+  // A PDF page starts at the paragraph being read; the new page begins at its first text
+  let forcePending = false;
+  // Character positions (in the current paragraph's text) where a PDF page starts, and how much of the text is behind us
+  let midOffsets: number[] = [];
+  let rawConsumed = 0;
   // True once something (text, picture, table cell or even an empty paragraph) sits on the current
   // page. A "page break before" or Word's saved "rendered page break" marker at the very top of a
   // page that was already started by another boundary is NOT a second page.
   let pageHasStuff = false;
+  // True once real words (letters or digits) or a picture are on the current page. Empty paragraphs and stray punctuation do not count.
+  let pageHasText = false;
   let currentPageIndex = 0;
 
   // Every explicit page break starts a new page, even when the current page has no text.
@@ -295,11 +337,13 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
   let prevContextual = false;
   const startNewPage = (reason: DocxPageStart) => {
     pageHasStuff = false;
+    pageHasText = false;
     pageStarts[currentPageIndex + 1] = reason;
     if (reason === 'page break') boundaries.pageBreak++;
     else if (reason === 'page break before') boundaries.pageBreakBefore++;
     else if (reason === 'section break') boundaries.sectionBreak++;
     else if (reason === 'rendered page break') boundaries.renderedBreak++;
+    else if (reason === 'pdf page start') boundaries.pdfStart++;
     sawBlank = false;
     prevAfter = 0;
     prevStyleId = '';
@@ -318,6 +362,10 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     const styleName = styleMap[styleId] || styleId;
     let category = normalizeStyleName(styleId, styleName);
     const spacing = resolveSpacing(pPr, styleId, styleSpacing);
+
+    forcePending = forcedStarts.has(i);
+    midOffsets = (forcedMid.get(i) || []).slice();
+    rawConsumed = 0;
 
     // "Page break before" (paragraph setting or style setting): this paragraph starts a new page,
     // unless it is already at the top of one.
@@ -412,11 +460,41 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
         const child = run.childNodes[c] as Element;
         const nodeName = child.nodeName;
         if (nodeName === 'w:t') {
-          if ((child.textContent || '').trim()) pageHasStuff = true;
-          segs.push({ text: child.textContent || '', b: rb, i: ri, u: ru });
+          // The PDF says a page starts with this paragraph's text. If an explicit break in this
+          // paragraph already started that page (pageHasStuff is false), nothing more to do.
+          const hasWords = /[\p{L}\p{N}]/u.test(child.textContent || '');
+          if (forcePending && hasWords) {
+            forcePending = false;
+            flush();
+            if (pageHasText) startNewPage('pdf page start');
+          }
+          if ((child.textContent || '').trim()) {
+            pageHasStuff = true;
+          }
+          let text = child.textContent || '';
+          // A PDF page starts part-way into this paragraph: cut the text at that word and begin the new page there
+          while (midOffsets.length > 0 && midOffsets[0] < rawConsumed + text.length) {
+            const cut = Math.max(0, midOffsets.shift()! - rawConsumed);
+            if (cut > 0) {
+              segs.push({ text: text.slice(0, cut), b: rb, i: ri, u: ru });
+              // a lone "." or "—" is not enough to say the page already has its content
+              if (/[\p{L}\p{N}]/u.test(text.slice(0, cut))) pageHasText = true;
+            }
+            flush();
+            if (pageHasText) startNewPage('pdf page start');
+            if (rb) isB = true;
+            if (ri) isI = true;
+            if (ru) isU = true;
+            text = text.slice(cut);
+            rawConsumed += cut;
+          }
+          if (/[\p{L}\p{N}]/u.test(text)) pageHasText = true;
+          rawConsumed += text.length;
+          segs.push({ text, b: rb, i: ri, u: ru });
         } else if (nodeName === 'w:br' && child.getAttribute('w:type') === 'page') {
           flush();
           startNewPage('page break');
+          forcePending = false;
         } else if (nodeName === 'w:lastRenderedPageBreak' && pageHasStuff) {
           // Word saves this marker where a page ended on its own (text ran past the bottom). It is
           // a real page boundary of the document as Word laid it out, not an estimate.
@@ -445,6 +523,7 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     for (let b = 0; b < brs.length; b++) if (brs[b].getAttribute('w:type') === 'page') carriedPageBreak = true;
     if (!carriedPageBreak || p.getElementsByTagName('w:drawing').length > 0 || p.getElementsByTagName('w:pict').length > 0) {
       pageHasStuff = true;
+      if (p.getElementsByTagName('w:drawing').length > 0 || p.getElementsByTagName('w:pict').length > 0) pageHasText = true;
     }
 
     prevAfter = spacing.after;
@@ -562,7 +641,7 @@ export async function parseDocxFile(file: File | Blob, filename: string = 'docum
     generatedColumns,
     spreadsheetData,
     blankPages,
-    pagination: { declaredPageCount, boundaries },
+    pagination: { declaredPageCount, boundaries, pdf: pdfInfo },
   };
 }
 
@@ -591,6 +670,16 @@ export function checkPagination(scan: DocxScanResult, recordCount: number): Pagi
       `The document has ${sourcePages} page(s) but the sheet has ${recordCount} record(s)` +
         (recordCount < sourcePages ? ` - ${sourcePages - recordCount} page(s) would be missing.` : ` - ${recordCount - sourcePages} extra row(s).`)
     );
+  }
+  const pdf = scan.pagination?.pdf;
+  if (pdf) {
+    if (pdf.pageCount !== sourcePages) {
+      problems.push(
+        `The PDF has ${pdf.pageCount} page(s) but the Word file was split into ${sourcePages} page(s) using it` +
+          (pdf.problems.length ? ' (see below).' : '. Is the PDF made from this exact version of the document?')
+      );
+    }
+    problems.push(...pdf.problems);
   }
   // Only a file that claims MORE pages than were found is a problem. (Some tools leave a stale,
   // too-small page count in the file, so a smaller number proves nothing.)

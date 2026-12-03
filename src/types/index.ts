@@ -244,13 +244,16 @@ export type DocxPageStart =
   | 'page break'
   | 'page break before'
   | 'section break'
-  | 'rendered page break';
+  | 'rendered page break'
+  | 'pdf page start';
 
 export interface DocxPagination {
   /** Page count the Word file itself reports (docProps/app.xml), or null when the file doesn't say. */
   declaredPageCount: number | null;
   /** How many page boundaries of each kind were found in the document. */
-  boundaries: { pageBreak: number; pageBreakBefore: number; sectionBreak: number; renderedBreak: number };
+  boundaries: { pageBreak: number; pageBreakBefore: number; sectionBreak: number; renderedBreak: number; pdfStart?: number };
+  /** Set when a PDF of the same document was used to find the page starts */
+  pdf?: { pageCount: number; blankPages: number[]; problems: string[] } | null;
 }
 
 export interface DocxPageScan {

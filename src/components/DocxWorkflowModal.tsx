@@ -25,6 +25,7 @@ import {
   checkPagination,
 } from '../utils/docxParser';
 import { DocxScanResult, Project, TextBoxTemplate, DesignPage, TextRun } from '../types';
+import { loadPdfPageLines } from '../utils/pdfPages';
 import { storeImageFile, isImageFile, saveProject, createDefaultTemplate } from '../utils/db';
 import { trimTrailingBlankRows, parseMarkdownRuns } from '../utils/spreadsheetEngine';
 import { applyListMarkers, listKindFromLabel } from '../utils/listFormat';
@@ -51,6 +52,11 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // The person has seen the page-count error and chose to import anyway
   const [acceptMismatch, setAcceptMismatch] = useState(false);
+  // The Word file kept so it can be read again together with a PDF of the same document
+  const [docxFile, setDocxFile] = useState<File | null>(null);
+  const [pdfName, setPdfName] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
   const [uploadedTemplates, setUploadedTemplates] = useState<{
     imageId: string;
     width: number;
@@ -78,12 +84,39 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
 
     try {
       const result = await parseDocxFile(file, file.name);
+      setDocxFile(file);
+      setPdfName(null);
+      setRevisedSpreadsheet(null);
+      setAcceptMismatch(false);
       setScanResult(result);
       setStage('scanned');
     } catch (err: any) {
       console.error('Failed to parse DOCX:', err);
       setErrorMsg(err.message || 'Failed to parse Microsoft Word DOCX document.');
       setStage('upload_docx');
+    }
+  };
+
+  // The PDF of the same document tells exactly where every page starts; the Word file still
+  // supplies every style, heading level and bold word.
+  const handlePdfSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !docxFile) return;
+    setErrorMsg(null);
+    setPdfBusy(true);
+    try {
+      const lines = await loadPdfPageLines(file);
+      const result = await parseDocxFile(docxFile, docxFile.name, { pdfPageLines: lines });
+      setScanResult(result);
+      setPdfName(file.name);
+      setRevisedSpreadsheet(null);
+      setAcceptMismatch(false);
+    } catch (err: any) {
+      console.error('Failed to read PDF:', err);
+      setErrorMsg('Could not read that PDF. Please export the PDF from the same document again and retry.');
+    } finally {
+      setPdfBusy(false);
     }
   };
 
@@ -446,6 +479,7 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
                 'page break before': '"page break before" setting',
                 'section break': 'section break',
                 'rendered page break': 'page ended on its own (saved by Word)',
+                'pdf page start': 'page start taken from the PDF',
               };
               return (
                 <div className="space-y-2">
@@ -473,6 +507,31 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
                         />
                         I understand - import anyway
                       </label>
+                    )}
+                  </div>
+                  <div className="p-3 bg-[#17171C] border border-[#262632] rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-semibold text-[#FFF8E7]">Upload the PDF of this document (recommended)</div>
+                        <div className="text-[11px] text-[#FFF8E7]/50">
+                          Pages that only end because the text ran out of room are not marked in a Word file. The PDF shows
+                          exactly where every page starts. Styles, headings and bold still come from the Word file.
+                        </div>
+                      </div>
+                      <input ref={pdfInputRef} type="file" accept="application/pdf,.pdf" onChange={handlePdfSelected} className="hidden" />
+                      <button
+                        onClick={() => pdfInputRef.current?.click()}
+                        disabled={pdfBusy}
+                        className="shrink-0 bg-[#262632] hover:bg-[#323242] disabled:opacity-50 text-[#FFF8E7] text-xs font-semibold px-3 py-2 rounded-xl transition-colors flex items-center gap-1.5 border border-[#3A3A4C]"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        {pdfBusy ? 'Reading…' : pdfName ? 'Change PDF' : 'Upload PDF'}
+                      </button>
+                    </div>
+                    {pdfName && scanResult.pagination?.pdf && (
+                      <div className="text-[11px] text-emerald-400 font-semibold">
+                        ✓ {pdfName}: {scanResult.pagination.pdf.pageCount} page(s) used for the page starts
+                      </div>
                     )}
                   </div>
                   <details className="p-3 bg-[#17171C] border border-[#262632] rounded-2xl text-[11px] text-[#FFF8E7]/80">
