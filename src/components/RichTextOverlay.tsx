@@ -42,6 +42,7 @@ import {
 } from '../types';
 import { BUILTIN_GOOGLE_FONTS, loadAllStoredFonts } from '../utils/fontManager';
 import { FontPanel } from './FontPanel';
+import { CustomFontList } from './CustomFontList';
 
 interface RichTextOverlayProps {
   box: TextBoxTemplate;
@@ -447,8 +448,9 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
     updateSelectedTokens(() => ({ color: colorHex }));
   };
 
-  const handleApplyFont = (fontName: string) => {
-    updateSelectedTokens(() => ({ fontFamily: fontName }));
+  const handleApplyFont = (fontName: string, isUploaded = false) => {
+    // An uploaded version already is bold / italic / light, so no fake styling goes on top
+    updateSelectedTokens(() => ({ fontFamily: fontName, ...(isUploaded ? { bold: false, italic: false } : {}) }));
     setIsFontSheetOpen(false);
   };
 
@@ -966,22 +968,11 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
                   <div className="text-[10px] uppercase font-bold text-[#D4AF37] px-2 py-0.5">
                     ★ Custom Uploaded Fonts
                   </div>
-                  {filteredFonts.custom.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => handleApplyFont(f.familyName)}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-sm flex items-center justify-between transition-colors ${
-                        selectedFont === f.familyName
-                          ? 'bg-[#D4AF37] text-[#0B0B0F] font-bold'
-                          : 'text-[#FFF8E7] hover:bg-[#21212A]'
-                      }`}
-                      style={{ fontFamily: `"${f.familyName}", sans-serif` }}
-                    >
-                      <span>{f.familyName}</span>
-                      {selectedFont === f.familyName && <Check className="w-4 h-4" />}
-                    </button>
-                  ))}
+                  <CustomFontList
+                    fonts={filteredFonts.custom}
+                    selectedFontFamily={selectedFont}
+                    onSelect={(name) => handleApplyFont(name, true)}
+                  />
                 </div>
               )}
 

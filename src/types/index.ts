@@ -170,7 +170,9 @@ export interface StoredImageRecord {
 
 export interface StoredFontRecord {
   id: string;
-  familyName: string;
+  familyName: string; // CSS name of this one file, unique per version
+  family?: string; // group shown in the font list, e.g. "Lato"
+  variant?: string; // version inside the group, e.g. "Bold Italic"
   format: 'truetype' | 'opentype' | 'woff' | 'woff2';
   blob: Blob;
   fileName: string;
