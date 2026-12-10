@@ -21,6 +21,8 @@ import {
   parseSpreadsheetFile,
   calculateAutoMappings,
   populateDesignsFromSpreadsheet,
+  fieldsOnPages,
+  isAppLaidOut,
   ParsedSpreadsheet,
 } from '../utils/spreadsheetEngine';
 
@@ -48,6 +50,7 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
   const mappings = currentSheet?.mappings || {};
   const headers = currentSheet?.headers || [];
   const rows = currentSheet?.rows || [];
+  const fields = fieldsOnPages(project.pages, project.template);
 
   const processFile = async (file: File) => {
     setIsParsing(true);
@@ -56,7 +59,7 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
 
     try {
       const parsed: ParsedSpreadsheet = await parseSpreadsheetFile(file);
-      const autoMap = calculateAutoMappings(project.template, parsed.headers);
+      const autoMap = calculateAutoMappings(fields, parsed.headers);
 
       // Immediately fill designs: Row 1 -> Design 1, Row 2 -> Design 2, etc.
       const population = populateDesignsFromSpreadsheet(
@@ -66,8 +69,10 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
         project.template
       );
 
-      // Column 1 at the top, the rest directly under it
-      const stacked = await stackPagesInColumnOrder(population.pages, parsed.headers, autoMap.mappings);
+      // Text goes into the boxes where they are. Only app-made layouts are re-stacked.
+      const stacked = isAppLaidOut(project.id)
+        ? await stackPagesInColumnOrder(population.pages, parsed.headers, autoMap.mappings)
+        : population.pages;
 
       const updatedProject: Project = {
         ...project,
@@ -119,12 +124,12 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
       project.template
     );
 
-    // Pages that just received a new box are re-stacked in column order; others keep their layout
+    // In app-made layouts, pages that just received a new box are re-stacked in column order
     const changed = population.pages
       .map((p, i) => ((p.textBoxes || []).length !== (project.pages[i]?.textBoxes || []).length ? i : -1))
       .filter((i) => i >= 0);
     const stackedPages =
-      changed.length > 0
+      changed.length > 0 && isAppLaidOut(project.id)
         ? await stackPagesInColumnOrder(population.pages, currentSheet.headers, newMappings, changed)
         : population.pages;
 
@@ -155,7 +160,7 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
       fontWeight: '500',
       fontStyle: 'normal',
       textAlign: 'center',
-      color: '#FFF8E7',
+      color: fields[0]?.color || '#000000',
       lineHeight: 1.3,
       letterSpacing: 0,
     };
@@ -228,7 +233,9 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
     );
 
     const fresh = newPages.map((_, i) => i).filter((i) => i >= project.pages.length);
-    const stacked = await stackPagesInColumnOrder(population.pages, currentSheet.headers, mappings, fresh);
+    const stacked = isAppLaidOut(project.id)
+      ? await stackPagesInColumnOrder(population.pages, currentSheet.headers, mappings, fresh)
+      : population.pages;
 
     onUpdateProject({
       ...project,
@@ -359,7 +366,7 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
                   Field Column Mappings
                 </h4>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                  {project.template.map((box) => (
+                  {fields.map((box) => (
                     <div
                       key={box.id}
                       className="flex items-center justify-between gap-3 bg-[#121217] border border-[#21212A] px-3 py-2 rounded-xl text-xs"

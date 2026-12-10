@@ -170,10 +170,29 @@ export function trimTrailingBlankRows<T extends Record<string, unknown>>(rows: T
 }
 
 /**
+ * The text fields that really exist on the designs, first page first. The shared template can
+ * still list boxes that were deleted from the pages (an old CTA), so it is only a fallback.
+ */
+export function fieldsOnPages(pages: DesignPage[], template: TextBoxTemplate[] = []): TextBoxTemplate[] {
+  const seen = new Map<string, TextBoxTemplate>();
+  for (const box of pages.flatMap((p) => p.textBoxes || [])) {
+    if (box.elementType && box.elementType !== 'text') continue;
+    if (!seen.has(box.fieldLabel)) seen.set(box.fieldLabel, box);
+  }
+  return seen.size > 0 ? Array.from(seen.values()) : template;
+}
+
+/**
+ * Only projects the app laid out itself (from a sheet or a Word document) may be re-stacked.
+ * In image projects the user places every box, and filling must never move one.
+ */
+export function isAppLaidOut(projectId: string): boolean {
+  return projectId.startsWith('proj_sheet_') || projectId.startsWith('proj_docx_');
+}
+
+/**
  * Auto-map headings to field labels:
- * 1. Exact match
- * 2. Case-insensitive
- * 3. Alphanumeric normalized
+ * 1-3. Same name, ignoring case, spaces and punctuation (all fields, before any alias)
  * 4. Aliases (e.g. Button -> CTA, Headline -> Title)
  * 5. If NOTHING matches by name, map by column order!
  */
@@ -186,40 +205,23 @@ export function calculateAutoMappings(
 
   let anyMatchedByName = false;
 
+  // Same-name matches are claimed for EVERY field first, so a looser alias match on an earlier
+  // box can never take the column that belongs to a later one.
+  for (const box of template) {
+    const header =
+      headers.find((h) => !usedHeaders.has(h) && h === box.fieldLabel) ||
+      headers.find((h) => !usedHeaders.has(h) && normalizeString(h) === normalizeString(box.fieldLabel));
+    if (header) {
+      mappings[box.fieldLabel] = header;
+      usedHeaders.add(header);
+      anyMatchedByName = true;
+    }
+  }
+
   for (const box of template) {
     const fieldLabel = box.fieldLabel;
+    if (mappings[fieldLabel]) continue;
     const normField = normalizeString(fieldLabel);
-
-    // 1. Exact match
-    const exact = headers.find((h) => !usedHeaders.has(h) && h === fieldLabel);
-    if (exact) {
-      mappings[fieldLabel] = exact;
-      usedHeaders.add(exact);
-      anyMatchedByName = true;
-      continue;
-    }
-
-    // 2. Case-insensitive
-    const caseMatch = headers.find(
-      (h) => !usedHeaders.has(h) && h.toLowerCase() === fieldLabel.toLowerCase()
-    );
-    if (caseMatch) {
-      mappings[fieldLabel] = caseMatch;
-      usedHeaders.add(caseMatch);
-      anyMatchedByName = true;
-      continue;
-    }
-
-    // 3. Alphanumeric normalized
-    const normMatch = headers.find(
-      (h) => !usedHeaders.has(h) && normalizeString(h) === normField
-    );
-    if (normMatch) {
-      mappings[fieldLabel] = normMatch;
-      usedHeaders.add(normMatch);
-      anyMatchedByName = true;
-      continue;
-    }
 
     // 4. Aliases
     let aliasMatch: string | undefined;
