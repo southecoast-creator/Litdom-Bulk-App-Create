@@ -78,7 +78,7 @@ import {
   clearDecodedImageCache,
   predecodeImages,
 } from '../utils/canvasEngine';
-import { populateDesignsFromSpreadsheet } from '../utils/spreadsheetEngine';
+import { populateDesignsFromSpreadsheet, isAppLaidOut } from '../utils/spreadsheetEngine';
 import { toggleListInRange, selectionListKind, runsToText, reconcileRunsWithText, totalLength } from '../utils/richText';
 import type { ListKind } from '../utils/listFormat';
 import { loadAllStoredFonts } from '../utils/fontManager';
@@ -958,7 +958,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       fontWeight: '500',
       fontStyle: 'normal',
       textAlign: 'center',
-      color: '#FFF8E7',
+      color: activeBoxes[0]?.color || '#000000',
       lineHeight: 1.3,
       letterSpacing: 0,
     };
@@ -1001,7 +1001,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
       fontWeight: '500',
       fontStyle: 'normal',
       textAlign: 'center',
-      color: '#FFF8E7',
+      color: activeBoxes[0]?.color || '#000000',
       lineHeight: 1.3,
       letterSpacing: 0,
       ...config,
@@ -1482,12 +1482,14 @@ export const Workspace: React.FC<WorkspaceProps> = ({
         project.template
       );
       const fresh = combinedPages.map((_, i) => i).filter((i) => i >= project.pages.length);
-      combinedPages = await stackPagesInColumnOrder(
-        popResult.pages,
-        project.lastSpreadsheet.headers,
-        project.lastSpreadsheet.mappings,
-        fresh
-      );
+      combinedPages = isAppLaidOut(project.id)
+        ? await stackPagesInColumnOrder(
+            popResult.pages,
+            project.lastSpreadsheet.headers,
+            project.lastSpreadsheet.mappings,
+            fresh
+          )
+        : popResult.pages;
     }
 
     const updatedProj: Project = {
