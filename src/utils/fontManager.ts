@@ -11,9 +11,35 @@ import {
   deleteFontRecord,
   deleteAllFonts as dbDeleteAllFonts,
 } from './db';
+import { readFontIdentity, nameNewFace, nameLegacyFaces } from './fontFamilies';
 
 // Cache of registered font family names in document.fonts
 const loadedFontFamilies = new Set<string>();
+const registeredFaces = new Map<string, FontFace>();
+
+/** Stored fonts, giving older uploads their own version names the first time they are read. */
+let upgrading: Promise<StoredFontRecord[]> | null = null;
+function getFontLibrary(): Promise<StoredFontRecord[]> {
+  if (upgrading) return upgrading;
+  upgrading = (async () => {
+    const records = await getAllFontRecords();
+    const named = records.filter((r) => r.family);
+    const legacy = await Promise.all(
+      records
+        .filter((r) => !r.family)
+        .map(async (record) => ({
+          record,
+          identity: readFontIdentity(await record.blob.arrayBuffer(), record.fileName),
+        }))
+    );
+    const upgraded = nameLegacyFaces(legacy, named);
+    for (const record of upgraded) await saveFontRecord(record);
+    return [...named, ...upgraded];
+  })().finally(() => {
+    upgrading = null;
+  });
+  return upgrading;
+}
 
 /**
  * Curated list of Google Fonts with category and weights
@@ -189,7 +215,10 @@ export async function registerFontFace(
   try {
     const fontFace = new FontFace(familyName, buffer);
     const loaded = await fontFace.load();
+    const previous = registeredFaces.get(familyName);
+    if (previous) document.fonts.delete(previous);
     document.fonts.add(loaded);
+    registeredFaces.set(familyName, loaded);
     loadedFontFamilies.add(familyName);
     return loaded;
   } catch (err) {
@@ -209,9 +238,15 @@ export async function uploadAndRegisterFont(
   const format = detectFontFormat(file.name);
   const buffer = await file.arrayBuffer();
 
-  const realFamilyName =
-    customFamilyName?.trim() ||
-    extractFontFamilyNameFromSFNT(buffer, file.name);
+  const library = await getFontLibrary();
+  const identity = readFontIdentity(buffer, file.name);
+  if (customFamilyName?.trim()) identity.family = customFamilyName.trim();
+  // Uploading the same file again replaces it instead of making a copy
+  const again = library.find((r) => r.fileName === file.name && r.fileSize === file.size && r.family === identity.family);
+  const names = again
+    ? { familyName: again.familyName, family: again.family!, variant: again.variant! }
+    : nameNewFace(identity, file.name, library);
+  const realFamilyName = names.familyName;
 
   // Dynamically load via FontFace API
   const loadedFace = await registerFontFace(realFamilyName, buffer);
@@ -222,8 +257,8 @@ export async function uploadAndRegisterFont(
   }
 
   const record: StoredFontRecord = {
-    id: `font_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    familyName: realFamilyName,
+    id: again?.id || `font_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    ...names,
     format,
     blob: file, // Store binary Blob directly in IndexedDB
     fileName: file.name,
@@ -269,7 +304,7 @@ export async function uploadMultipleFonts(
  */
 export async function loadAllStoredFonts(): Promise<StoredFontRecord[]> {
   try {
-    const records = await getAllFontRecords();
+    const records = await getFontLibrary();
 
     for (const record of records) {
       if (!loadedFontFamilies.has(record.familyName)) {
@@ -362,6 +397,8 @@ export async function renameCustomFont(
   const updated: StoredFontRecord = {
     ...target,
     familyName: newFamilyName.trim(),
+    family: newFamilyName.trim(),
+    variant: 'Regular',
   };
 
   // Re-register with new name
@@ -380,7 +417,7 @@ export async function renameCustomFont(
 export async function ensureFontLoaded(familyName: string): Promise<void> {
   if (loadedFontFamilies.has(familyName)) return;
 
-  const all = await getAllFontRecords();
+  const all = await getFontLibrary();
   const match = all.find((f) => f.familyName === familyName);
   if (match) {
     const buffer = await match.blob.arrayBuffer();

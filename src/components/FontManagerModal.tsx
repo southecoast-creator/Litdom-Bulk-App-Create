@@ -96,7 +96,7 @@ export const FontManagerModal: React.FC<FontManagerModalProps> = ({
 
       if (added.length > 0) {
         setUploadFeedback(`Added ${added.length} custom font(s) to your global library.`);
-        onSelectFont(added[added.length - 1].familyName);
+        if (added.length === 1) onSelectFont(added[0].familyName);
       }
       if (errors.length > 0) {
         setErrorMessage(errors.join('; '));

@@ -2758,8 +2758,11 @@ export const Workspace: React.FC<WorkspaceProps> = ({
               <div className="space-y-3">
                 <FontPanel
                   selectedFontFamily={selectedBox.fontFamily}
-                  onSelectFont={(fontName) =>
-                    handleUpdateTemplateBox(selectedBox.id, { fontFamily: fontName })
+                  onSelectFont={(fontName, isUploaded) =>
+                    handleUpdateTemplateBox(selectedBox.id, {
+                      fontFamily: fontName,
+                      ...(isUploaded ? { fontWeight: '400' as const, fontStyle: 'normal' as const } : {}),
+                    })
                   }
                   compact
                 />

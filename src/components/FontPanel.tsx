@@ -7,7 +7,6 @@ import {
   AlertCircle,
   X,
   Type,
-  Trash2,
 } from 'lucide-react';
 import { StoredFontRecord } from '../types';
 import {
@@ -17,10 +16,11 @@ import {
   removeCustomFont,
   ensureFontLoaded,
 } from '../utils/fontManager';
+import { CustomFontList } from './CustomFontList';
 
 export interface FontPanelProps {
   selectedFontFamily?: string;
-  onSelectFont: (familyName: string) => void;
+  onSelectFont: (familyName: string, isUploaded?: boolean) => void;
   onClose?: () => void;
   compact?: boolean;
 }
@@ -74,9 +74,13 @@ export const FontPanel: React.FC<FontPanelProps> = ({
       await loadFonts();
 
       if (added.length > 0) {
-        const newest = added[added.length - 1];
-        setUploadFeedback(`Added "${newest.familyName}"!`);
-        onSelectFont(newest.familyName);
+        // With several versions at once, the user picks; nothing is applied for them
+        if (added.length === 1) {
+          setUploadFeedback(`Added "${added[0].familyName}"!`);
+          onSelectFont(added[0].familyName, true);
+        } else {
+          setUploadFeedback(`Added ${added.length} versions. Tap the arrow to choose one.`);
+        }
       }
       if (errors.length > 0) {
         setErrorMessage(errors.join('; '));
@@ -90,8 +94,7 @@ export const FontPanel: React.FC<FontPanelProps> = ({
     }
   };
 
-  const handleDeleteCustom = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleDeleteCustom = async (id: string) => {
     try {
       await removeCustomFont(id);
       await loadFonts();
@@ -176,42 +179,16 @@ export const FontPanel: React.FC<FontPanelProps> = ({
             <div className="text-[10px] uppercase font-bold text-[#D4AF37] px-2 py-0.5 tracking-wider">
               ★ Uploaded Custom Fonts ({filtered.custom.length})
             </div>
-            {filtered.custom.map((f) => {
-              const isSelected = selectedFontFamily === f.familyName;
-              return (
-                <div
-                  key={f.id}
-                  onClick={() => {
-                    ensureFontLoaded(f.familyName);
-                    onSelectFont(f.familyName);
-                    if (onClose) onClose();
-                  }}
-                  className={`w-full px-3 py-2 rounded-xl text-xs flex items-center justify-between cursor-pointer transition-colors ${
-                    isSelected
-                      ? 'bg-[#D4AF37] text-[#0B0B0F] font-bold shadow-md'
-                      : 'text-[#FFF8E7] hover:bg-[#21212A] bg-[#121217]/50'
-                  }`}
-                >
-                  <span
-                    className="truncate max-w-[200px]"
-                    style={{ fontFamily: `"${f.familyName}", sans-serif`, fontSize: '14px' }}
-                  >
-                    {f.familyName}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteCustom(f.id, e)}
-                      className={`p-1 rounded hover:bg-red-500/20 text-white/40 hover:text-red-400 transition-colors ${isSelected ? 'text-black/40 hover:text-red-600' : ''}`}
-                      title="Delete font"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            <CustomFontList
+              fonts={filtered.custom}
+              selectedFontFamily={selectedFontFamily}
+              onSelect={(name) => {
+                ensureFontLoaded(name);
+                onSelectFont(name, true);
+                if (onClose) onClose();
+              }}
+              onDelete={handleDeleteCustom}
+            />
           </div>
         )}
 
