@@ -9,6 +9,7 @@
  * - "More styles" saves and opens the full font / effects panel (the previous editor).
  */
 
+import { clampBoldness } from '../utils/boldness';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Bold,
@@ -288,6 +289,13 @@ export const TextEditor: React.FC<TextEditorProps> = ({
       return applyStylePatch(runs, s, e, { fontSize: Math.max(8, Math.min(220, Math.round(base + delta))) });
     });
 
+  const changeBoldness = (delta: number) =>
+    onRange((runs, s, e) => {
+      const first = sliceRuns(runs, s, e)[0];
+      const base = first?.boldness ?? box.boldness ?? 0;
+      return applyStylePatch(runs, s, e, { boldness: clampBoldness(base + delta) });
+    });
+
   const setCase = (mode: 'lower' | 'upper' | 'mixed') =>
     onRange((runs, s, e) => convertCaseInRange(runs, s, e, mode));
 
@@ -424,6 +432,8 @@ export const TextEditor: React.FC<TextEditorProps> = ({
           <button onPointerDown={keep} onClick={() => toggleFlag('italic')} className={btn(italicOn)}><Italic className="w-4 h-4" /></button>
           <button onPointerDown={keep} onClick={() => toggleFlag('underline')} className={btn(underlineOn)}><Underline className="w-4 h-4" /></button>
           <button onPointerDown={keep} onClick={() => toggleFlag('strike')} className={btn(strikeOn)}><Strikethrough className="w-4 h-4" /></button>
+          <button onPointerDown={keep} onClick={() => changeBoldness(-1)} className={`${btn(false)} text-[11px] font-bold whitespace-nowrap`} title="Less thick">B−</button>
+          <button onPointerDown={keep} onClick={() => changeBoldness(1)} className={`${btn(false)} text-[11px] font-black whitespace-nowrap`} title="Thicker">B+</button>
           <span className="w-px h-6 bg-[#333342] mx-0.5 shrink-0" />
           <button onPointerDown={keep} onClick={() => toggleList('bullet')} className={btn(listKind === 'bullet')} title="Bullets"><ListIcon className="w-4 h-4" /></button>
           <button onPointerDown={keep} onClick={() => toggleList('number')} className={btn(listKind === 'number')} title="Numbers"><ListOrdered className="w-4 h-4" /></button>

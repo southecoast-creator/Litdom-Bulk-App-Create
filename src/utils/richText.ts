@@ -17,6 +17,7 @@ import {
 
 const STYLE_KEYS = [
   'bold',
+  'boldness',
   'italic',
   'underline',
   'strike',

@@ -42,6 +42,7 @@ import {
 } from '../types';
 import { BUILTIN_GOOGLE_FONTS, loadAllStoredFonts } from '../utils/fontManager';
 import { FontPanel } from './FontPanel';
+import { boldStrokeWidth } from '../utils/boldness';
 import { CustomFontList } from './CustomFontList';
 
 interface RichTextOverlayProps {
@@ -73,6 +74,7 @@ interface WordToken {
   fontFamily?: string;
   fontSize?: number;
   letterSpacing?: number;
+  boldness?: number;
   effects?: TextRunEffect;
 }
 
@@ -133,6 +135,7 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
           fontFamily: run.fontFamily,
           fontSize: run.fontSize,
           letterSpacing: run.letterSpacing,
+          boldness: run.boldness,
           effects: run.effects ? JSON.parse(JSON.stringify(run.effects)) : undefined,
         });
       }
@@ -277,6 +280,7 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
             prev.fontFamily === token.fontFamily &&
             prev.fontSize === token.fontSize &&
             prev.letterSpacing === token.letterSpacing &&
+            prev.boldness === token.boldness &&
             JSON.stringify(prev.effects || null) === JSON.stringify(token.effects || null);
 
           if (same) {
@@ -295,6 +299,7 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
           fontFamily: token.fontFamily,
           fontSize: token.fontSize,
           letterSpacing: token.letterSpacing,
+          boldness: token.boldness,
           effects: token.effects ? JSON.parse(JSON.stringify(token.effects)) : undefined,
         });
       }
@@ -569,6 +574,7 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
         fontFamily: tok.fontFamily,
         fontSize: tok.fontSize,
         letterSpacing: tok.letterSpacing,
+        boldness: tok.boldness,
         effects: tok.effects,
       });
     }
@@ -654,6 +660,7 @@ export const RichTextOverlay: React.FC<RichTextOverlayProps> = ({
                 fontFamily: `"${fontFamily}", sans-serif`,
                 fontSize: `${fontSizePx}px`,
                 fontWeight: isB ? '800' : '400',
+                WebkitTextStrokeWidth: `${boldStrokeWidth(token.boldness ?? box.boldness, Math.max(6, (token.fontSize || box.fontSize) * scale))}px`,
                 fontStyle: isI ? 'italic' : 'normal',
                 textDecoration: `${isU ? 'underline ' : ''}${isS ? 'line-through' : ''}`.trim() || 'none',
                 letterSpacing: `${Math.round(letterSpacingPx * 10) / 10}px`,

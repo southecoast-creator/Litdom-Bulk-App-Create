@@ -389,7 +389,7 @@ export function populateDesignsFromSpreadsheet(
               const trimmed = r.text.trim();
               if (
                 trimmed &&
-                (r.bold || r.italic || r.underline || r.strike || r.color || r.fontFamily || r.fontSize || r.letterSpacing || r.effects)
+                (r.bold || r.italic || r.underline || r.strike || r.color || r.fontFamily || r.fontSize || r.letterSpacing || r.boldness || r.effects)
               ) {
                 wordStyleMap.set(trimmed.toLowerCase(), {
                   bold: r.bold,
@@ -400,6 +400,7 @@ export function populateDesignsFromSpreadsheet(
                   fontFamily: r.fontFamily,
                   fontSize: r.fontSize,
                   letterSpacing: r.letterSpacing,
+                  boldness: r.boldness,
                   effects: r.effects,
                 });
               }
