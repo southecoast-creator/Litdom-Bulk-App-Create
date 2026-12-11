@@ -86,6 +86,7 @@ import { SpreadsheetSheet } from './SpreadsheetSheet';
 import { DownloadSheet } from './DownloadSheet';
 import { FontManagerModal } from './FontManagerModal';
 import { FontPanel } from './FontPanel';
+import { clampBoldness } from '../utils/boldness';
 import { RichTextOverlay } from './RichTextOverlay';
 import { TextEditor } from './TextEditor';
 import { SyncLayoutModal } from './SyncLayoutModal';
@@ -3552,6 +3553,26 @@ export const Workspace: React.FC<WorkspaceProps> = ({
                     </div>
                   );
                 })()}
+                <div className="flex items-center justify-between gap-2 bg-[#17171C] border border-[#333342] rounded-lg p-1.5">
+                  <span className="text-[12px] font-semibold text-white/80 pl-1">Boldness</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleUpdateTemplateBox(selectedBox.id, { boldness: clampBoldness((selectedBox.boldness || 0) - 1) })}
+                      className="min-h-[40px] min-w-[48px] rounded-lg bg-[#262632] text-white text-lg font-bold"
+                      title="Less thick"
+                    >
+                      −
+                    </button>
+                    <span className="w-6 text-center font-mono text-sm text-[#E5B224]">{selectedBox.boldness || 0}</span>
+                    <button
+                      onClick={() => handleUpdateTemplateBox(selectedBox.id, { boldness: clampBoldness((selectedBox.boldness || 0) + 1) })}
+                      className="min-h-[40px] min-w-[48px] rounded-lg bg-[#262632] text-white text-lg font-bold"
+                      title="Thicker"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() =>

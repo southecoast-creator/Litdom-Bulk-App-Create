@@ -67,6 +67,7 @@ export interface TextGradientSettings {
 export interface TextRun {
   text: string;
   bold?: boolean;
+  boldness?: number; // extra thickness 0 - 10, works with any font
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
@@ -89,6 +90,7 @@ export interface TextBoxTemplate {
   fontSize: number; // stored for a 1000px-wide baseline
   fontWeight: '400' | '500' | '600' | '700' | '800';
   fontStyle: 'normal' | 'italic';
+  boldness?: number; // extra thickness 0 - 10
   textAlign: 'left' | 'center' | 'right' | 'justify';
   color: string;
   gradient?: TextGradientSettings;

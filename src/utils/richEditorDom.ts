@@ -14,6 +14,7 @@
  * Offsets everywhere are plain-text offsets (lines joined with "\n"), identical to richText.ts.
  */
 
+import { boldStrokeWidth } from './boldness';
 import { TextBoxTemplate, TextRun, TextRunEffect } from '../types';
 import { parseListLine } from './listFormat';
 import { cloneRun, normalizeRuns, styleOf, RunStyle } from './richText';
@@ -245,6 +246,9 @@ function applyRunCss(el: HTMLElement, run: TextRun, opts: EditorRenderOptions): 
 
   const bold = run.bold !== undefined ? run.bold : box.fontWeight === '700' || box.fontWeight === '800';
   s.fontWeight = bold ? '800' : '400';
+
+  const extra = boldStrokeWidth(run.boldness !== undefined ? run.boldness : box.boldness, Math.max(6, Math.round(size * scale)));
+  s.setProperty('-webkit-text-stroke', extra > 0 ? `${extra}px ${run.color || box.color || '#FFF8E7'}` : '0px transparent');
 
   const italic = run.italic !== undefined ? run.italic : box.fontStyle === 'italic';
   s.fontStyle = italic ? 'italic' : 'normal';

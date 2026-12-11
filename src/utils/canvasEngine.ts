@@ -9,6 +9,7 @@
 
 import { TextBoxTemplate, DesignPage, TextRun, TextRunEffect, TextGradientSettings } from '../types';
 import { ensureFontLoaded, BUILTIN_GOOGLE_FONTS } from './fontManager';
+import { boldStrokeWidth } from './boldness';
 import { getImageRecord } from './db';
 
 export interface BuiltinFont {
@@ -249,6 +250,7 @@ export interface LayoutToken {
   color: string;
   gradient?: TextGradientSettings;
   letterSpacing: number;
+  boldness?: number;
   underline: boolean;
   strike: boolean;
   effects?: TextRunEffect;
@@ -365,6 +367,7 @@ function tokenizeRuns(
         color,
         gradient: tokenGradient,
         letterSpacing,
+        boldness: run.boldness !== undefined ? run.boldness : box.boldness,
         underline,
         strike,
         effects,
@@ -622,6 +625,21 @@ function drawStyledTokenWithEffects(
   } catch {}
   if (token.letterSpacing && typeof (ctx as any).letterSpacing !== 'undefined') {
     (ctx as any).letterSpacing = `${token.letterSpacing}px`;
+  }
+
+  // Boldness: every fill (including effect layers) first gets an outline in the same colour
+  const extra = boldStrokeWidth(token.boldness, token.fontSize);
+  if (extra > 0) {
+    const fill = ctx.fillText;
+    ctx.fillText = (text: string, x: number, y: number) => {
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = extra;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(text, x, y);
+      ctx.restore();
+      fill.call(ctx, text, x, y);
+    };
   }
 
   // 1. BACKGROUND HIGHLIGHT / PILL
@@ -1033,6 +1051,7 @@ function drawStyledTokenWithEffects(
     ctx.restore();
   }
 
+  if (extra > 0) delete (ctx as any).fillText;
   ctx.restore();
 }
 

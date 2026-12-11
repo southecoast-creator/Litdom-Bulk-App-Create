@@ -42,6 +42,7 @@ export function copyBoxLook(target: TextBoxTemplate, source: TextBoxTemplate): T
     color: source.color,
     lineHeight: source.lineHeight,
     letterSpacing: source.letterSpacing,
+    boldness: source.boldness,
     rotation: source.rotation,
     textCase: source.textCase,
     shadow: source.shadow ? clone(source.shadow) : undefined,
