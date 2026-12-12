@@ -33,6 +33,7 @@ import {
   ExportFormat,
   ExportProgress,
 } from '../utils/downloadEngine';
+import { FitWarning } from './FitWarning';
 import { getThumbnailBlob, createManagedObjectUrl, getOriginalImageBlob } from '../utils/db';
 import { makeBackgroundRemovalPreview } from '../utils/backgroundRemoval';
 
@@ -551,6 +552,8 @@ export const DownloadSheet: React.FC<DownloadSheetProps> = ({
             </span>
           )}
         </div>
+
+        <FitWarning pages={project.pages} template={project.template} />
 
         {errorMessage && (
           <div className="p-2.5 bg-red-900 text-white rounded-xl text-xs flex items-center gap-2">

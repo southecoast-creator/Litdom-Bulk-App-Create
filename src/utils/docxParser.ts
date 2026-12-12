@@ -231,6 +231,18 @@ function parseNumberingXml(xmlStr: string): Record<string, string> {
   return result;
 }
 
+/** Elements of this tag that belong to the paragraph itself, not to a text box nested inside it */
+function ownElements(p: Element, tag: string): Element[] {
+  return Array.from(p.getElementsByTagName(tag)).filter((el) => {
+    let up = el.parentNode;
+    while (up && up.nodeName !== 'w:p') up = up.parentNode;
+    return up === p;
+  });
+}
+
+/** Text of one paragraph without the text of nested text boxes (those are paragraphs of their own) */
+const ownText = (p: Element): string => ownElements(p, 'w:t').map((t) => t.textContent || '').join('');
+
 const PLAIN_PARAGRAPH_CATEGORIES = new Set(['List Paragraph', 'Normal Text', 'Body Text', 'Plain Text']);
 
 /**
@@ -282,7 +294,16 @@ export async function parseDocxFile(
   const parser = new DOMParser();
   const doc = parser.parseFromString(documentXml, 'application/xml');
 
+  // Word stores a text box twice (modern form + an old "fallback" copy). Keep one.
+  Array.from(doc.getElementsByTagName('mc:Fallback')).forEach((el) => el.parentNode?.removeChild(el));
+
   const paragraphs = doc.getElementsByTagName('w:p');
+
+  // A section's type says how THAT section begins, so the break at the end of one section is
+  // decided by the settings of the NEXT one.
+  const sections = Array.from(doc.getElementsByTagName('w:sectPr')).filter(
+    (el) => el.parentNode?.nodeName === 'w:pPr' || el.parentNode?.nodeName === 'w:body'
+  );
 
   // With a PDF of the same document: line its pages up with the Word paragraphs by text. The
   // paragraphs a PDF page starts with become page starts (where the text ran over by itself).
@@ -293,10 +314,7 @@ export async function parseDocxFile(
   if (options.pdfPageLines) {
     const texts: string[] = [];
     for (let i = 0; i < paragraphs.length; i++) {
-      const ts = paragraphs[i].getElementsByTagName('w:t');
-      let t = '';
-      for (let k = 0; k < ts.length; k++) t += ts[k].textContent || '';
-      texts.push(t);
+      texts.push(ownText(paragraphs[i]));
     }
     const aligned = alignPdfPages(texts, options.pdfPageLines);
     aligned.starts.forEach((s, k) => {
@@ -356,7 +374,7 @@ export async function parseDocxFile(
     const p = paragraphs[i];
 
     // Determine paragraph style
-    const pPr = p.getElementsByTagName('w:pPr')[0];
+    const pPr = ownElements(p, 'w:pPr')[0];
     const pStyle = pPr?.getElementsByTagName('w:pStyle')[0];
     const styleId = pStyle?.getAttribute('w:val') || 'Normal';
     const styleName = styleMap[styleId] || styleId;
@@ -445,7 +463,7 @@ export async function parseDocxFile(
       isU = false;
     };
 
-    const runs = p.getElementsByTagName('w:r');
+    const runs = ownElements(p, 'w:r');
     for (let r = 0; r < runs.length; r++) {
       const run = runs[r];
       const rPr = run.getElementsByTagName('w:rPr')[0];
@@ -491,6 +509,16 @@ export async function parseDocxFile(
           if (/[\p{L}\p{N}]/u.test(text)) pageHasText = true;
           rawConsumed += text.length;
           segs.push({ text, b: rb, i: ri, u: ru });
+        } else if (
+          nodeName === 'w:cr' ||
+          (nodeName === 'w:br' && (child.getAttribute('w:type') || 'textWrapping') === 'textWrapping')
+        ) {
+          // Shift+Enter: a new line inside the same text box
+          segs.push({ text: '\n', b: rb, i: ri, u: ru });
+        } else if (nodeName === 'w:tab') {
+          segs.push({ text: ' ', b: rb, i: ri, u: ru });
+        } else if (nodeName === 'w:noBreakHyphen') {
+          segs.push({ text: '-', b: rb, i: ri, u: ru });
         } else if (nodeName === 'w:br' && child.getAttribute('w:type') === 'page') {
           flush();
           startNewPage('page break');
@@ -534,7 +562,8 @@ export async function parseDocxFile(
     // start a new page; a "continuous" section break stays on the same page.
     const sectPr = pPr?.getElementsByTagName('w:sectPr')[0];
     if (sectPr && i < paragraphs.length - 1) {
-      const sectType = (sectPr.getElementsByTagName('w:type')[0]?.getAttribute('w:val') || 'nextPage').toLowerCase();
+      const next = sections[sections.indexOf(sectPr) + 1];
+      const sectType = (next?.getElementsByTagName('w:type')[0]?.getAttribute('w:val') || 'nextPage').toLowerCase();
       if (sectType !== 'continuous') startNewPage('section break');
     }
   }

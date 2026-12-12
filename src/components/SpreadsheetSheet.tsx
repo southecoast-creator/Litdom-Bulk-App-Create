@@ -16,6 +16,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Project, TextBoxTemplate } from '../types';
+import { DocumentToSheet } from './DocumentToSheet';
+import { FitWarning } from './FitWarning';
 import { stackPagesInColumnOrder } from '../utils/sheetLayout';
 import {
   parseSpreadsheetFile,
@@ -43,6 +45,8 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // A sheet whose columns do not have the placeholders' names waits here until the person agrees
+  const [guess, setGuess] = useState<{ parsed: ParsedSpreadsheet; mappings: Record<string, string> } | null>(null);
 
   if (!isOpen) return null;
 
@@ -56,22 +60,40 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
     setIsParsing(true);
     setErrorMessage(null);
     setPendingFile(null);
+    setGuess(null);
 
     try {
       const parsed: ParsedSpreadsheet = await parseSpreadsheetFile(file);
       const autoMap = calculateAutoMappings(fields, parsed.headers);
 
-      // Immediately fill designs: Row 1 -> Design 1, Row 2 -> Design 2, etc.
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const guessed = Object.entries(autoMap.mappings).some(([field, col]) => col && norm(field) !== norm(col));
+      if (guessed) {
+        setGuess({ parsed, mappings: autoMap.mappings });
+        return;
+      }
+      await fill(parsed, autoMap.mappings);
+    } catch (err: any) {
+      console.error('Spreadsheet parse error:', err);
+      setErrorMessage(err.message || 'Failed to read spreadsheet file.');
+    } finally {
+      setIsParsing(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  // Fill designs: Row 1 -> Design 1, Row 2 -> Design 2, etc.
+  const fill = async (parsed: ParsedSpreadsheet, chosen: Record<string, string>) => {
       const population = populateDesignsFromSpreadsheet(
         project.pages,
         parsed.rows,
-        autoMap.mappings,
+        chosen,
         project.template
       );
 
       // Text goes into the boxes where they are. Only app-made layouts are re-stacked.
       const stacked = isAppLaidOut(project.id)
-        ? await stackPagesInColumnOrder(population.pages, parsed.headers, autoMap.mappings)
+        ? await stackPagesInColumnOrder(population.pages, parsed.headers, chosen)
         : population.pages;
 
       const updatedProject: Project = {
@@ -81,19 +103,13 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
           filename: parsed.filename,
           headers: parsed.headers,
           rows: parsed.rows,
-          mappings: autoMap.mappings,
+          mappings: chosen,
         },
         updatedAt: Date.now(),
       };
 
       onUpdateProject(updatedProject);
-    } catch (err: any) {
-      console.error('Spreadsheet parse error:', err);
-      setErrorMessage(err.message || 'Failed to read spreadsheet file.');
-    } finally {
-      setIsParsing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
+      setGuess(null);
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -313,6 +329,34 @@ export const SpreadsheetSheet: React.FC<SpreadsheetSheetProps> = ({
               <span>{errorMessage}</span>
             </div>
           )}
+
+          {guess && (
+            <div className="p-3.5 bg-amber-950 border border-amber-500/60 rounded-xl text-xs text-amber-100 space-y-2">
+              <div className="font-bold">Some column names do not match your placeholders. Nothing is filled yet.</div>
+              {Object.entries(guess.mappings)
+                .filter(([, col]) => col)
+                .map(([field, col]) => (
+                  <div key={field}>
+                    Column “{col}” → placeholder “{field}”
+                  </div>
+                ))}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => fill(guess.parsed, guess.mappings)}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#D4AF37] text-[#0B0B0F] font-bold"
+                >
+                  Yes, fill like this
+                </button>
+                <button onClick={() => setGuess(null)} className="min-h-[40px] px-4 rounded-xl bg-[#21212A]">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          <DocumentToSheet project={project} />
+
+          {hasSpreadsheet && <FitWarning pages={project.pages} template={project.template} />}
 
           {/* Active Spreadsheet Status */}
           {hasSpreadsheet && (
