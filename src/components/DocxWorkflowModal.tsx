@@ -24,6 +24,7 @@ import {
   downloadDocxSpreadsheet,
   checkPagination,
 } from '../utils/docxParser';
+import { sortByName } from '../utils/imageOrder';
 import { DocxScanResult, Project, TextBoxTemplate, DesignPage, TextRun } from '../types';
 import { loadPdfPageLines } from '../utils/pdfPages';
 import { storeImageFile, isImageFile, saveProject, createDefaultTemplate } from '../utils/db';
@@ -69,6 +70,9 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
     rows: Record<string, string>[];
   } | null>(null);
 
+  // One picture used behind every page, only when the person says so
+  const [oneBackground, setOneBackground] = useState(false);
+
   const docxInputRef = useRef<HTMLInputElement>(null);
   const templatesInputRef = useRef<HTMLInputElement>(null);
   const revisedXlsxInputRef = useRef<HTMLInputElement>(null);
@@ -80,6 +84,10 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
     if (!file) return;
 
     setErrorMsg(null);
+    if (/\.doc$/i.test(file.name)) {
+      setErrorMsg('Old .doc files cannot be read on a phone. Open it in Google Docs or Word, save it as .docx, then upload that.');
+      return;
+    }
     setStage('scanning');
 
     try {
@@ -137,8 +145,7 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
       name: string;
     }[] = [];
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
+    for (const file of sortByName<File>(files)) {
       if (!isImageFile(file)) continue;
       try {
         const stored = await storeImageFile(file);
@@ -159,6 +166,7 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
     }
 
     setUploadedTemplates(storedList);
+    setOneBackground(false);
     setStage('upload_revised');
   };
 
@@ -230,6 +238,13 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
     const finalRows = revisedSpreadsheet ? revisedSpreadsheet.rows : scanResult.spreadsheetData;
 
     const pageCount = finalRows.length;
+    const reuse = oneBackground && uploadedTemplates.length === 1;
+    if (uploadedTemplates.length > 0 && uploadedTemplates.length !== pageCount && !reuse) {
+      setErrorMsg(
+        `${pageCount} page(s) but ${uploadedTemplates.length} template image(s). Nothing was imported. Upload one image for each page.`
+      );
+      return;
+    }
     const projectTitle = scanResult.filename.replace(/\.[^/.]+$/, '');
 
     // Validate or generate background pages
@@ -279,7 +294,7 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
 
     for (let i = 0; i < pageCount; i++) {
       const rowData = finalRows[i] || {};
-      const tplImage = uploadedTemplates[i] || uploadedTemplates[0];
+      const tplImage = reuse ? uploadedTemplates[0] : uploadedTemplates[i];
 
       // Build text values and non-empty placeholder boxes for this specific page
       const pageValues: Record<string, string> = {};
@@ -413,7 +428,7 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
             <input
               type="file"
               ref={docxInputRef}
-              accept=".docx"
+              accept=".docx,.doc"
               onChange={handleDocxSelected}
               className="hidden"
             />
@@ -587,6 +602,7 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
                   </div>
                   <div className="text-[11px] text-[#FFF8E7]/50">
                     Upload template images matching your {scanResult.pages.length} page(s), or proceed with plain canvas.
+                    They are matched by file name order (1, 2, 3 … 10).
                   </div>
                 </div>
                 <input
@@ -651,9 +667,14 @@ export const DocxWorkflowModal: React.FC<DocxWorkflowModalProps> = ({
               if (tplCount > 0 && tplCount !== rowCount) {
                 return (
                   <div className="p-3 bg-red-950/40 border border-red-500/40 rounded-2xl text-xs text-red-200">
-                    Count mismatch: {rowCount} row(s)/page(s) but {tplCount} template image(s). Pages and templates are
-                    matched in order, so everything after the first difference can end up with the wrong design.
-                    Make the numbers equal before you continue.
+                    Count mismatch: {rowCount} row(s)/page(s) but {tplCount} template image(s). Import is blocked until
+                    there is one image for each page.
+                    {tplCount === 1 && (
+                      <label className="mt-2 flex items-center gap-2 font-semibold cursor-pointer">
+                        <input type="checkbox" checked={oneBackground} onChange={(e) => setOneBackground(e.target.checked)} />
+                        Use this one image behind every page
+                      </label>
+                    )}
                   </div>
                 );
               }

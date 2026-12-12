@@ -11,6 +11,7 @@
 
 import { applyListMarkers, listKindFromLabel } from '../utils/listFormat';
 import { trimTrailingBlankRows, parseMarkdownRuns } from '../utils/spreadsheetEngine';
+import { sortByName } from '../utils/imageOrder';
 import { buildTemplateForHeaders, stackPagesInColumnOrder } from '../utils/sheetLayout';
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -144,7 +145,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenProject }) => {
     const picked = e.target.files;
     if (!picked || picked.length === 0) return;
     // Copy before resetting the input, which empties the live FileList
-    const files = Array.from(picked);
+    const files = sortByName(picked);
     e.target.value = '';
 
     setLoading(true);

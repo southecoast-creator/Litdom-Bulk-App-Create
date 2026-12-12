@@ -92,6 +92,7 @@ import { TextEditor } from './TextEditor';
 import { SyncLayoutModal } from './SyncLayoutModal';
 import { syncLayoutOntoPage, syncFieldsOntoPage } from '../utils/layoutSync';
 import { autoStackBoxes } from '../utils/autoStack';
+import { sortByName } from '../utils/imageOrder';
 import { stackPagesInColumnOrder } from '../utils/sheetLayout';
 import { AddPanelModal } from './AddPanelModal';
 import { ShapePanelModal, ShapeType } from './ShapePanelModal';
@@ -1429,7 +1430,7 @@ export const Workspace: React.FC<WorkspaceProps> = ({
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     // Copy to an array first: resetting the input (below) empties the live FileList
-    const fileArray = Array.from(files);
+    const fileArray = sortByName<File>(files);
     recordHistory(project);
 
     const currentLayout = activeBoxes;

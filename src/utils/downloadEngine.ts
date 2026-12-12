@@ -361,6 +361,8 @@ function drawCropMarks(ctx: CanvasRenderingContext2D, trimX: number, trimY: numb
 
 const PDF_SCALE = 2;
 const PDF_MAX_PIXELS = 12_000_000;
+// Screen PDFs: phone viewers drop and reload pages that are too large to keep in memory
+const PDF_DIGITAL_LONG_EDGE = 2200;
 const BLEED_PX = 24;
 const MARK_PX = 36;
 
@@ -410,7 +412,10 @@ export async function exportDesignsToPdf(
     // Draw at up to 2x the page size so small text stays sharp when zoomed or printed
     const logicalW = page.width || 1080;
     const logicalH = page.height || 1920;
-    const k = Math.max(1, Math.min(PDF_SCALE, Math.sqrt(PDF_MAX_PIXELS / (logicalW * logicalH))));
+    const k =
+      settings.colorMode === 'digital'
+        ? Math.min(PDF_SCALE, PDF_DIGITAL_LONG_EDGE / Math.max(logicalW, logicalH))
+        : Math.max(1, Math.min(PDF_SCALE, Math.sqrt(PDF_MAX_PIXELS / (logicalW * logicalH))));
     const w = Math.round(logicalW * k);
     const h = Math.round(logicalH * k);
     const design = document.createElement('canvas');
@@ -457,7 +462,7 @@ export async function exportDesignsToPdf(
     if (!ctx) throw new Error('This device could not prepare the PDF page.');
 
     if (useJpeg) {
-      const jpg = await new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/jpeg', 0.95));
+      const jpg = await new Promise<Blob | null>((res) => out.toBlob((b) => res(b), 'image/jpeg', settings.colorMode === 'digital' ? 0.92 : 0.95));
       if (!jpg) throw new Error(`Could not prepare page ${pageIndex + 1}.`);
       await pdf.addPage({
         width: outW / k,
